@@ -114,6 +114,22 @@ Mark complete sets status to Complete and progress to 100%; tasks requiring an
 approval workflow may need to be completed in Workfront instead.
 Notes remain readable on both tasks and projects; posting is task-only.
 
+In **Edit task**, **Assign to** appears below Task name. Search for an accessible
+active user or a group, then click a result or use Up/Down and Enter. Escape
+closes suggestions without closing the dialog. Selecting one result replaces
+the current user assignments; **Unassigned** clears them. A group expands to
+its accessible active members, not a Workfront group assignment. Groups with
+no accessible active members are not offered. After saving, the field lists
+the assigned users rather than the group name. Existing role-only assignments
+are preserved. Leaving the field unchanged does not modify assignments;
+typed text must be selected from the dropdown before saving.
+
+The dropdown loads on demand and shares the mention directory cache, reset by
+**Refresh**. Errors are shown beside the field and can be retried by typing or
+reopening the dropdown. Assignment edits reread the task to detect conflicting
+user-assignment changes and are submitted with other edits in one write.
+Unconfirmed writes block further changes until you refresh and check Workfront.
+
 In **New update**, type `@` to browse all users and groups accessible to your
 Workfront account, then type a name to filter. Suggestions float beside the
 typing caret without moving the form, and flip above it when space below is

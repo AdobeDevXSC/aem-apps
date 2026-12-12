@@ -22,6 +22,15 @@ import {
   taskCapabilities, taskDraft, taskUpdates,
 } from '../../../../tools/apps/workfront/model.js';
 
+test('user assignment edits are validated, deduplicated, and ignore unchanged sets', () => {
+  const task = { assigneeIds: ['alex', 'sam'] };
+  assert.deepEqual(taskUpdates(task, { assigneeIds: ['sam', 'alex', 'sam'] }), {});
+  assert.deepEqual(taskUpdates(task, { assigneeIds: ['peer', 'peer'] }), { assigneeIds: ['peer'] });
+  assert.deepEqual(taskUpdates(task, { assigneeIds: [] }), { assigneeIds: [] });
+  assert.throws(() => taskUpdates(task, { assigneeIds: [''] }), /valid users/);
+  assert.throws(() => taskUpdates(task, { assigneeIds: 'alex' }), /valid users/);
+});
+
 const page = {
   siteId: 'northstar/website',
   path: '/products/trail.html',

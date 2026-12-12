@@ -23,7 +23,7 @@ import {
 const API_VERSION = 'v21.0';
 const COMMON_FIELDS = 'ID,referenceNumber,name,description,status,plannedCompletionDate,URL,notes:noteText,notes:owner:name,notes:entryDate';
 const PROJECT_FIELDS = `${COMMON_FIELDS},ownerID,projectUsers:userID`;
-const TASK_FIELDS = `${COMMON_FIELDS},projectID,assignedToID,assignments:assignedToID,assignments:roleID,priority,percentComplete,enteredByID,enteredBy:name,lastUpdateDate`;
+const TASK_FIELDS = `${COMMON_FIELDS},projectID,assignedToID,assignments:*,priority,percentComplete,enteredByID,enteredBy:name,lastUpdateDate`;
 const USER_FIELDS = 'ID,name,roleID,userRoles:roleID';
 const CURRENT_USER_FIELDS = `${USER_FIELDS},licenseType,accessLevel:accessLevelPermissions:*`;
 const PAGE_SIZE = 100;
@@ -68,6 +68,11 @@ function normalize(raw, type, origin) {
     assigneeIds: [...new Set([
       raw.assignedToID, ...(raw.assignments || []).map((entry) => entry.assignedToID),
     ].filter(Boolean))],
+    assignments: (raw.assignments || []).map((assignment) => Object.fromEntries(
+      ['ID', 'assignedToID', 'roleID', 'assignmentPercent', 'work', 'workUnit']
+        .filter((key) => assignment[key] !== undefined)
+        .map((key) => [key, assignment[key]]),
+    )),
     // Role-only assignments: a job role is assigned but no specific user has been picked yet.
     roleIds: [...new Set((raw.assignments || [])
       .filter((entry) => !entry.assignedToID).map((entry) => entry.roleID).filter(Boolean))],
@@ -181,14 +186,16 @@ export function createWorkfrontClient({
   async function loadMentionTargets() {
     if (mentionTargets) return mentionTargets;
     const [users, groups] = await Promise.all([
-      readAll('user', 'ID,name,homeGroupID,userGroups:groupID'),
+      readAll('user', 'ID,name,isActive,homeGroupID,userGroups:groupID'),
       readAll('group', 'ID,name'),
     ]);
     if ([...users, ...groups].some((entry) => !entry.ID || typeof entry.name !== 'string')) {
       throw new WorkfrontError('Workfront returned an incomplete mention directory.');
     }
     mentionTargets = [
-      ...users.map((user) => ({ id: user.ID, name: user.name, type: 'user' })),
+      ...users.map((user) => ({
+        id: user.ID, name: user.name, type: 'user', ...(user.isActive === false ? { inactive: true } : {}),
+      })),
       ...groups.map((group) => ({
         id: group.ID,
         name: group.name,
@@ -200,6 +207,17 @@ export function createWorkfrontClient({
     ].sort((first, second) => first.name.localeCompare(second.name)
       || first.type.localeCompare(second.type));
     return mentionTargets;
+  }
+
+  async function loadAssignmentTargets() {
+    const directory = await loadMentionTargets();
+    const activeIds = new Set(directory
+      .filter((target) => target.type === 'user' && !target.inactive).map((target) => target.id));
+    return directory.flatMap((target) => {
+      if (target.type === 'user') return target.inactive ? [] : [target];
+      const memberIds = target.memberIds.filter((id) => activeIds.has(id));
+      return memberIds.length ? [{ ...target, memberIds }] : [];
+    });
   }
 
   // Workfront has no conditional writes, so these checks narrow, but cannot close, the race window.
@@ -230,6 +248,7 @@ export function createWorkfrontClient({
     mode: 'live',
     origin,
     loadMentionTargets,
+    loadAssignmentTargets,
     async load() {
       mentionTargets = null;
       const [currentUsers, projects, tasks, users] = await Promise.all([
@@ -273,11 +292,28 @@ export function createWorkfrontClient({
     async updateTask(task, values) {
       const updates = taskUpdates(task, values);
       if (!Object.keys(updates).length) return task;
-      const conflicts = conflictingFields(task, await readTask(task.id), updates);
+      const latest = await readTask(task.id);
+      const conflicts = conflictingFields(task, latest, updates);
       if (conflicts.length) {
         throw new WorkfrontError(`Someone else changed the ${conflicts.join(', ')} of "${task.name}" in Workfront. Your changes were not saved. Refresh to load the latest values, then edit again.`);
       }
-      return writeTask(task.id, updates);
+      if (updates.assigneeIds === undefined) return writeTask(task.id, updates);
+      const { assigneeIds, ...fields } = updates;
+      const assignments = [
+        ...assigneeIds.map((id) => latest.assignments.find((entry) => entry.assignedToID === id)
+          || { assignedToID: id }),
+        ...latest.assignments.filter((entry) => !entry.assignedToID),
+      ];
+      const saved = await writeTask(task.id, {
+        updates: JSON.stringify({
+          ...fields, assignedToID: assigneeIds[0] || '', assignments,
+        }),
+      });
+      const confirmedIds = JSON.stringify([...saved.assigneeIds].sort());
+      if (confirmedIds !== JSON.stringify([...assigneeIds].sort())) {
+        throw new WorkfrontError('The assignment write could not be confirmed. Refresh and check Workfront before trying again.', { uncertain: true });
+      }
+      return saved;
     },
     completeTask(taskId) {
       return writeTask(taskId, { status: 'CPL', percentComplete: 100 });
