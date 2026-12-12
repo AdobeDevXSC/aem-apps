@@ -557,6 +557,140 @@ test('an incomplete success response does not invite a duplicate task creation',
   await assert.rejects(client.createTask({ name: 'New copy', projectId: 'project-1' }, page), (error) => error.uncertain && /may have been created/.test(error.message));
 });
 
+test('task statuses use the complete group endpoint and cache separately for each project group', async () => {
+  const calls = [];
+  const statuses = Array.from({ length: 150 }, (_, index) => ({
+    value: `S${index}`, label: `Status ${index}`,
+  }));
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url) => {
+      const parsed = new URL(url);
+      const isGroupLookup = parsed.pathname.includes('/project/') && !parsed.pathname.endsWith('/search');
+      if (!isGroupLookup && !parsed.pathname.includes('/CSTEM/')) {
+        return response(isCurrentUser(url) ? [{ ID: 'alex', name: 'Alex' }] : []);
+      }
+      calls.push(parsed);
+      if (isGroupLookup) {
+        assert.equal(parsed.searchParams.get('fields'), 'groupID');
+        return response({ groupID: 'group-1' });
+      }
+      assert.match(parsed.pathname, /\/CSTEM\/taskGroupStatuses$/);
+      assert.equal(parsed.searchParams.get('includeHidden'), 'false');
+      return response(statuses);
+    },
+  });
+  assert.deepEqual(await client.loadTaskStatuses({ projectId: 'project/1' }), statuses);
+  assert.deepEqual(await client.loadTaskStatuses({ statusGroupId: 'group-1' }), statuses);
+  await client.loadTaskStatuses({ statusGroupId: 'group-2' });
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1].searchParams.get('groupID'), 'group-1');
+  assert.equal(calls[2].searchParams.get('groupID'), 'group-2');
+  await client.load();
+  await client.loadTaskStatuses({ statusGroupId: 'group-1' });
+  assert.equal(calls.length, 4, 'Refreshing the catalog must clear cached status lists.');
+  await assert.rejects(client.loadTaskStatuses({}), /did not identify/);
+});
+
+test('invalid task status lists and failures are explicit and retryable, never fixed-list fallbacks', async () => {
+  await Promise.all([[], {}, [{ value: 'REV' }], [
+    { value: 'REV', label: 'Review' }, { value: 'REV', label: 'Duplicate' },
+  ]].map(async (data) => {
+    const client = createWorkfrontClient({ ...options, fetchImpl: async () => response(data) });
+    await assert.rejects(client.loadTaskStatuses({ statusGroupId: 'g' }), /invalid|duplicate/);
+  }));
+  let denied = true;
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async () => (denied ? response(null, 403) : response([{ value: 'REV', label: 'In review' }])),
+  });
+  await assert.rejects(client.loadTaskStatuses({ statusGroupId: 'g' }), { status: 403 });
+  denied = false;
+  assert.deepEqual(await client.loadTaskStatuses({ statusGroupId: 'g' }), [{ value: 'REV', label: 'In review' }]);
+});
+
+test('custom status changes use Workfront codes and labels and reject unavailable choices before writing', async () => {
+  let writes = 0;
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      if (url.includes('/CSTEM/')) return response([{ value: 'REV', label: 'Editorial review' }]);
+      if (init.method === 'GET') {
+        return response({
+          ...task, status: 'NEW', project: { groupID: 'g' },
+        });
+      }
+      writes += 1;
+      assert.equal(init.body.get('status'), 'REV');
+      return response({ ...task, status: 'REV', project: { groupID: 'g' } });
+    },
+  });
+  const original = { id: task.ID, statusCode: 'NEW', statusGroupId: 'g' };
+  const saved = await client.updateTask(original, { statusCode: 'REV' });
+  assert.equal(saved.statusCode, 'REV');
+  assert.equal(saved.status, 'Editorial review');
+  await assert.rejects(client.updateTask(original, { statusCode: 'UNKNOWN' }), /supported task status/);
+  assert.equal(writes, 1);
+});
+
+test('cached custom status labels survive edits to other fields', async () => {
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      if (url.includes('/CSTEM/')) return response([{ value: 'REV', label: 'Editorial review' }]);
+      return response({
+        ...task,
+        status: 'REV',
+        project: { groupID: 'g' },
+        description: init.method === 'GET' ? 'Original' : 'Updated',
+      });
+    },
+  });
+  await client.loadTaskStatuses({ statusGroupId: 'g' });
+  const saved = await client.updateTask({
+    id: task.ID, statusCode: 'REV', statusGroupId: 'g', description: 'Original',
+  }, { description: 'Updated' });
+  assert.equal(saved.status, 'Editorial review');
+});
+
+test('unchanged hidden statuses allow other edits without loading or overwriting status', async () => {
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      assert.ok(!url.includes('/CSTEM/'));
+      if (init.method === 'PUT') {
+        assert.equal(init.body.has('status'), false);
+        return response({ ...task, status: 'HID', description: 'Updated' });
+      }
+      return response({ ...task, status: 'HID', description: 'Original' });
+    },
+  });
+  const saved = await client.updateTask({
+    id: task.ID, statusCode: 'HID', description: 'Original',
+  }, { statusCode: 'HID', description: 'Updated' });
+  assert.equal(saved.statusCode, 'HID');
+});
+
+test('status choices are revalidated if the task project group changes before saving', async () => {
+  let writes = 0;
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      if (url.includes('/CSTEM/')) {
+        const groupId = new URL(url).searchParams.get('groupID');
+        return response(groupId === 'old-group'
+          ? [{ value: 'REV', label: 'Review' }] : [{ value: 'NEW', label: 'New' }]);
+      }
+      if (init.method === 'PUT') writes += 1;
+      return response({ ...task, status: 'NEW', project: { groupID: 'new-group' } });
+    },
+  });
+  await assert.rejects(client.updateTask({
+    id: task.ID, statusCode: 'NEW', statusGroupId: 'old-group',
+  }, { statusCode: 'REV' }), /supported task status/);
+  assert.equal(writes, 0);
+});
+
 test('assignment directory offers only active users and groups with accessible active members', async () => {
   const client = createWorkfrontClient({
     ...options,

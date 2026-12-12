@@ -118,7 +118,12 @@
             <p id="edit-assignee-help" class="assignment-help">Select one user or group to replace user assignments. Groups assign all accessible active members.</p>
             <p id="edit-assignee-status" class="assignment-help" role="status"></p>
           </div>
-          <div class="field nx-form-field"><label for="edit-status">Status</label><select id="edit-status" class="nx-input"></select></div>
+          <div class="field nx-form-field">
+            <label for="edit-status">Status</label>
+            <select id="edit-status" class="nx-input" aria-describedby="edit-status-message"></select>
+            <p id="edit-status-message" class="assignment-help" role="status"></p>
+            <button id="retry-edit-statuses" class="nx-action-btn-quiet nx-btn-sm" type="button" hidden>Retry loading statuses</button>
+          </div>
           <div class="field nx-form-field"><label for="edit-priority">Priority</label><select id="edit-priority" class="nx-input"></select></div>
           <div class="field nx-form-field"><label for="edit-progress">Progress (%)</label><input id="edit-progress" class="nx-input" type="number" min="0" max="100" step="1" required></div>
           <div class="field nx-form-field"><label for="edit-due">Due date</label><input id="edit-due" class="nx-input" type="date"></div>

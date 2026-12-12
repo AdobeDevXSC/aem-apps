@@ -133,6 +133,19 @@ test('demo mentions include users and groups and persist deduplicated recipients
   assert.deepEqual((await client.load()).tasks[0].notes[0], note);
   await assert.rejects(client.addNote(catalog.tasks[0].id, '@Missing', [{ id: 'missing', type: 'user' }]), /available demo user/);
 });
+test('demo status lists include custom choices that persist with labels', async () => {
+  const client = createDemoClient(page);
+  const task = (await client.load()).tasks[0];
+  const statuses = await client.loadTaskStatuses(task);
+  assert.ok(statuses.some((entry) => entry.value === 'ONH'));
+  assert.ok(statuses.some((entry) => entry.value === 'REV'));
+  const saved = await client.updateTask(task, { statusCode: 'REV' });
+  assert.equal(saved.statusCode, 'REV');
+  assert.equal(saved.status, 'In review');
+  assert.equal((await client.load()).tasks[0].status, 'In review');
+  await assert.rejects(client.updateTask(saved, { statusCode: 'UNKNOWN' }), /supported task status/);
+});
+
 test('demo user and group assignment edits persist and can be cleared', async () => {
   const client = createDemoClient(page);
   const task = (await client.load()).tasks[0];

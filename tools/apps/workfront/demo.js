@@ -30,6 +30,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 
 export function createDemoClient(context = DEMO_CONTEXT) {
   const date = (days) => new Date(Date.now() + days * 86400000).toISOString();
+  const taskStatuses = { ...TASK_STATUSES, ONH: 'On hold', REV: 'In review' };
   const users = [
     { id: 'demo-author', name: 'Demo Author', roleIds: [] },
     { id: 'demo-designer', name: 'Jamie Rivera', roleIds: [] },
@@ -153,6 +154,9 @@ export function createDemoClient(context = DEMO_CONTEXT) {
     async loadAssignmentTargets() {
       return clone(mentionTargets);
     },
+    async loadTaskStatuses() {
+      return Object.entries(taskStatuses).map(([value, label]) => ({ value, label }));
+    },
     async load() {
       return clone({
         userId: me.id,
@@ -170,12 +174,12 @@ export function createDemoClient(context = DEMO_CONTEXT) {
     async updateTask(item, values) {
       guard(item.id);
       const latest = findTask(item.id);
-      const updates = taskUpdates(latest, values);
+      const updates = taskUpdates(latest, values, taskStatuses);
       const { status, plannedCompletionDate, ...rest } = updates;
       return save({
         ...latest,
         ...rest,
-        ...(status !== undefined ? { statusCode: status, status: TASK_STATUSES[status] } : {}),
+        ...(status !== undefined ? { statusCode: status, status: taskStatuses[status] } : {}),
         ...(plannedCompletionDate !== undefined ? { dueDate: plannedCompletionDate || null } : {}),
       });
     },

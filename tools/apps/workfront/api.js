@@ -17,13 +17,13 @@
 import loadConfig from './config.js';
 import {
   addPageLink, conflictingFields, isLinkedToPage, pageKey, parsePageUrl, taskCapabilities,
-  taskDraft, taskUpdates,
+  TASK_STATUSES, taskDraft, taskUpdates,
 } from './model.js';
 
 const API_VERSION = 'v21.0';
 const COMMON_FIELDS = 'ID,referenceNumber,name,description,status,plannedCompletionDate,URL,notes:noteText,notes:owner:name,notes:entryDate';
 const PROJECT_FIELDS = `${COMMON_FIELDS},ownerID,projectUsers:userID`;
-const TASK_FIELDS = `${COMMON_FIELDS},projectID,assignedToID,assignments:*,priority,percentComplete,enteredByID,enteredBy:name,lastUpdateDate`;
+const TASK_FIELDS = `${COMMON_FIELDS},projectID,project:groupID,assignedToID,assignments:*,priority,percentComplete,enteredByID,enteredBy:name,lastUpdateDate`;
 const USER_FIELDS = 'ID,name,roleID,userRoles:roleID';
 const CURRENT_USER_FIELDS = `${USER_FIELDS},licenseType,accessLevel:accessLevelPermissions:*`;
 const PAGE_SIZE = 100;
@@ -61,6 +61,7 @@ function normalize(raw, type, origin) {
     requesterName: raw.enteredBy?.name || '',
     lastUpdateDate: raw.lastUpdateDate || null,
     projectId: raw.projectID,
+    statusGroupId: raw.project?.groupID,
     ownerId: raw.ownerID,
     memberIds: [...new Set([
       raw.ownerID, ...(raw.projectUsers || []).map((entry) => entry.userID),
@@ -117,6 +118,7 @@ export function createWorkfrontClient({
   }
   const base = `${apiBase}/attask/api/${API_VERSION}`;
   const pendingLinks = new Map();
+  const taskStatusLists = new Map();
   let mentionTargets;
 
   async function request(resource, parameters = {}, method = 'GET') {
@@ -178,9 +180,17 @@ export function createWorkfrontClient({
     }
   }
 
+  function normalizeTask(raw) {
+    const task = normalize(raw, 'task', origin);
+    const status = taskStatusLists.get(task.statusGroupId)
+      ?.find((entry) => entry.value === task.statusCode);
+    if (status) task.status = status.label;
+    return task;
+  }
+
   async function readTask(taskId) {
     const raw = await request(`task/${encodeURIComponent(taskId)}`, { fields: TASK_FIELDS });
-    return normalize(raw, 'task', origin);
+    return normalizeTask(raw);
   }
 
   async function loadMentionTargets() {
@@ -220,6 +230,29 @@ export function createWorkfrontClient({
     });
   }
 
+  async function loadTaskStatuses(task) {
+    let groupId = task.statusGroupId;
+    if (!groupId && task.projectId) {
+      const project = await request(`project/${encodeURIComponent(task.projectId)}`, { fields: 'groupID' });
+      groupId = project?.groupID;
+    }
+    if (!groupId) throw new WorkfrontError('Workfront did not identify the task project group. Refresh and retry loading statuses.');
+    if (taskStatusLists.has(groupId)) return taskStatusLists.get(groupId);
+    const raw = await request('CSTEM/taskGroupStatuses', { groupID: groupId, includeHidden: false });
+    if (!Array.isArray(raw) || !raw.length || raw.some((entry) => (
+      typeof entry.value !== 'string' || !entry.value.trim()
+      || typeof entry.label !== 'string' || !entry.label.trim()
+    ))) {
+      throw new WorkfrontError('Workfront returned an invalid task status list. Retry loading statuses.');
+    }
+    const statuses = raw.map(({ value, label }) => ({ value, label }));
+    if (new Set(statuses.map((entry) => entry.value)).size !== statuses.length) {
+      throw new WorkfrontError('Workfront returned duplicate task status codes. Retry loading statuses.');
+    }
+    taskStatusLists.set(groupId, statuses);
+    return statuses;
+  }
+
   // Workfront has no conditional writes, so these checks narrow, but cannot close, the race window.
   async function verifyLink(taskId, page) {
     let verified;
@@ -238,7 +271,7 @@ export function createWorkfrontClient({
       ...updates, fields: TASK_FIELDS,
     }, 'PUT');
     try {
-      return normalize(raw, 'task', origin);
+      return normalizeTask(raw);
     } catch {
       throw new WorkfrontError('The task may have changed, but its response was incomplete. Refresh and check Workfront before trying again.', { uncertain: true });
     }
@@ -249,8 +282,10 @@ export function createWorkfrontClient({
     origin,
     loadMentionTargets,
     loadAssignmentTargets,
+    loadTaskStatuses,
     async load() {
       mentionTargets = null;
+      taskStatusLists.clear();
       const [currentUsers, projects, tasks, users] = await Promise.all([
         request('user/search', { ID: '$$USER.ID', fields: CURRENT_USER_FIELDS }),
         readAll('project', PROJECT_FIELDS),
@@ -265,7 +300,7 @@ export function createWorkfrontClient({
         userId: currentUser.ID,
         capabilities: taskCapabilities(currentUser),
         projects: projects.map((raw) => normalize(raw, 'project', origin)),
-        tasks: tasks.map((raw) => normalize(raw, 'task', origin)),
+        tasks: tasks.map(normalizeTask),
         users: [...people.values()].map((user) => ({
           id: user.ID,
           name: user.name,
@@ -290,14 +325,28 @@ export function createWorkfrontClient({
       return operation;
     },
     async updateTask(task, values) {
-      const updates = taskUpdates(task, values);
+      let statuses = TASK_STATUSES;
+      if (values.statusCode !== undefined && values.statusCode !== task.statusCode) {
+        statuses = Object.fromEntries((await loadTaskStatuses(task))
+          .map(({ value, label }) => [value, label]));
+      }
+      const updates = taskUpdates(task, values, statuses);
       if (!Object.keys(updates).length) return task;
       const latest = await readTask(task.id);
+      if (updates.status && latest.statusGroupId !== task.statusGroupId) {
+        statuses = Object.fromEntries((await loadTaskStatuses(latest))
+          .map(({ value, label }) => [value, label]));
+        taskUpdates(task, values, statuses);
+      }
       const conflicts = conflictingFields(task, latest, updates);
       if (conflicts.length) {
         throw new WorkfrontError(`Someone else changed the ${conflicts.join(', ')} of "${task.name}" in Workfront. Your changes were not saved. Refresh to load the latest values, then edit again.`);
       }
-      if (updates.assigneeIds === undefined) return writeTask(task.id, updates);
+      if (updates.assigneeIds === undefined) {
+        const saved = await writeTask(task.id, updates);
+        if (updates.status) saved.status = statuses[updates.status];
+        return saved;
+      }
       const { assigneeIds, ...fields } = updates;
       const assignments = [
         ...assigneeIds.map((id) => latest.assignments.find((entry) => entry.assignedToID === id)
@@ -313,6 +362,7 @@ export function createWorkfrontClient({
       if (confirmedIds !== JSON.stringify([...assigneeIds].sort())) {
         throw new WorkfrontError('The assignment write could not be confirmed. Refresh and check Workfront before trying again.', { uncertain: true });
       }
+      if (updates.status) saved.status = statuses[updates.status];
       return saved;
     },
     completeTask(taskId) {

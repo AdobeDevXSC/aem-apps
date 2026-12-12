@@ -22,6 +22,16 @@ import {
   taskCapabilities, taskDraft, taskUpdates,
 } from '../../../../tools/apps/workfront/model.js';
 
+test('status validation accepts the supplied Workfront list rather than only fixed choices', () => {
+  const statuses = { NEW: 'Not started', REV: 'Editorial review', ONH: 'Paused' };
+  const task = { statusCode: 'NEW' };
+  assert.deepEqual(taskUpdates(task, { statusCode: 'REV' }, statuses), { status: 'REV' });
+  assert.deepEqual(taskUpdates(task, { statusCode: 'ONH' }, statuses), { status: 'ONH' });
+  assert.throws(() => taskUpdates(task, { statusCode: 'CPL' }, statuses), /supported task status/);
+  assert.throws(() => taskUpdates(task, { statusCode: 'toString' }, statuses), /supported task status/);
+  assert.deepEqual(taskUpdates({ statusCode: 'HIDDEN' }, { statusCode: 'HIDDEN' }, statuses), {});
+});
+
 test('user assignment edits are validated, deduplicated, and ignore unchanged sets', () => {
   const task = { assigneeIds: ['alex', 'sam'] };
   assert.deepEqual(taskUpdates(task, { assigneeIds: ['sam', 'alex', 'sam'] }), {});

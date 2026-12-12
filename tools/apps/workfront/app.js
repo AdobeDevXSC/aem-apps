@@ -21,7 +21,7 @@ import assignmentPicker from './assignment-picker.js';
 import {
   dateInputValue, defaultScope, filterCatalog, formatBrief, isLinkedToPage, isOverdue, pageKey,
   parseWorkfrontDate, PRIORITIES, removeProjectFilter, searchTitles, searchUsers,
-  TASK_STATUSES, taskUpdates,
+  taskUpdates,
 } from './model.js';
 
 const find = (selector) => document.querySelector(selector);
@@ -51,6 +51,7 @@ const state = {
   noteDrafts: new Map(),
   editing: null,
   editAssigneeIds: undefined,
+  editTaskStatuses: {},
   titleTarget: null,
   previousTitleScope: 'page',
   projectFilter: '',
@@ -78,6 +79,7 @@ const sharedToast = import('https://main--da-nx--adobe.aem.live/nx2/blocks/share
     return null;
   });
 let loadVersion = 0;
+let editStatusVersion = 0;
 const editAssignmentPicker = assignmentPicker({
   input: find('#edit-assignee'),
   list: find('#edit-assignee-options'),
@@ -928,6 +930,34 @@ async function createTask(event) {
   }
 }
 
+async function loadEditStatuses(task) {
+  editStatusVersion += 1;
+  const version = editStatusVersion;
+  const select = find('#edit-status');
+  const message = find('#edit-status-message');
+  select.disabled = true;
+  message.setAttribute('role', 'status');
+  message.textContent = 'Loading Workfront task statuses...';
+  find('#retry-edit-statuses').hidden = true;
+  try {
+    const statuses = await state.client.loadTaskStatuses(task);
+    if (version !== editStatusVersion || state.editing !== task.id || !find('#edit-dialog').open) return;
+    state.editTaskStatuses = Object.fromEntries(statuses.map(({ value, label }) => [value, label]));
+    select.replaceChildren(...statuses.map(({ value, label }) => new Option(label, value)));
+    if (!Object.hasOwn(state.editTaskStatuses, task.statusCode)) {
+      select.append(new Option(task.status || task.statusCode, task.statusCode));
+    }
+    select.value = task.statusCode;
+    select.disabled = taskBusy(task);
+    message.textContent = '';
+  } catch (error) {
+    if (version !== editStatusVersion || state.editing !== task.id || !find('#edit-dialog').open) return;
+    message.setAttribute('role', 'alert');
+    message.textContent = `Could not load task statuses: ${error.message}`;
+    find('#retry-edit-statuses').hidden = false;
+  }
+}
+
 function openEdit(task) {
   if (!canEdit(task) || taskBusy(task)) return;
   state.editing = task.id;
@@ -938,11 +968,8 @@ function openEdit(task) {
     .map((id) => state.catalog.users.find((user) => user.id === id)?.name || id);
   editAssignmentPicker.reset(assignees.join(', ') || 'Unassigned');
   find('#edit-description').value = task.description;
-  find('#edit-status').replaceChildren(...Object.entries(TASK_STATUSES)
-    .map(([value, label]) => new Option(label, value)));
-  if (!TASK_STATUSES[task.statusCode]) {
-    find('#edit-status').append(new Option(task.status || task.statusCode, task.statusCode));
-  }
+  state.editTaskStatuses = {};
+  find('#edit-status').replaceChildren(new Option(task.status || task.statusCode, task.statusCode));
   find('#edit-status').value = task.statusCode;
   find('#edit-priority').replaceChildren(...PRIORITIES.map((label, value) => new Option(label, value)));
   find('#edit-priority').value = task.priority;
@@ -952,6 +979,7 @@ function openEdit(task) {
   findAll('#edit-form input, #edit-form select, #edit-form textarea, #edit-form button').forEach((control) => { control.disabled = false; });
   find('#edit-dialog').showModal();
   find('#edit-name').focus();
+  loadEditStatuses(task);
 }
 
 async function saveTask(event) {
@@ -970,7 +998,7 @@ async function saveTask(event) {
     ...(state.editAssigneeIds !== undefined ? { assigneeIds: state.editAssigneeIds } : {}),
   };
   try {
-    if (!Object.keys(taskUpdates(task, values)).length) {
+    if (!Object.keys(taskUpdates(task, values, state.editTaskStatuses)).length) {
       find('#edit-dialog').close();
       return;
     }
@@ -995,6 +1023,7 @@ async function saveTask(event) {
   } finally {
     state.writing.delete(task.id);
     findAll('#edit-form input, #edit-form select, #edit-form textarea, #edit-form button').forEach((control) => { control.disabled = false; });
+    find('#edit-status').disabled = !Object.keys(state.editTaskStatuses).length;
     find('#save-task').disabled = taskBusy(task) || !canEdit(task);
     render();
   }
@@ -1105,8 +1134,15 @@ find('#task-project').addEventListener('change', () => {
   updateCreatePermissions();
 });
 find('#edit-form').addEventListener('submit', saveTask);
+find('#retry-edit-statuses').addEventListener('click', () => {
+  const task = state.catalog.tasks.find((entry) => entry.id === state.editing);
+  if (task && !taskBusy(task)) loadEditStatuses(task);
+});
 find('#edit-dialog').addEventListener('close', () => {
-  if (!find('#edit-dialog').open) editAssignmentPicker.close();
+  if (!find('#edit-dialog').open) {
+    editStatusVersion += 1;
+    editAssignmentPicker.close();
+  }
 });
 find('#edit-dialog').addEventListener('cancel', (event) => {
   if (state.writing.has(state.editing)) event.preventDefault();
