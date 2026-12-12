@@ -208,5 +208,20 @@ export default async function runFormTests() {
   assert(find('#edit-assignee').value === 'Unassigned', 'User assignments were not cleared.');
   find('[data-close="edit-dialog"]').click();
   results.push('PASS assignments: field placement, user/group search, mouse/keyboard selection, persistence, Escape, invalid free text, and clearing');
+  [...document.querySelectorAll('button')].find((control) => control.textContent.trim() === 'Edit task').click();
+  await tick();
+  const status = find('#edit-status');
+  assert(!status.disabled, 'Task status list did not finish loading.');
+  assert([...status.options].map((option) => option.value).join(',') === 'NEW,INP,CPL,ONH,REV', 'Task status picker did not include the complete demo list.');
+  status.value = 'REV';
+  find('#edit-form').requestSubmit();
+  await tick();
+  assert(!find('#edit-dialog').open, 'Custom task status did not save.');
+  [...document.querySelectorAll('button')].find((control) => control.textContent.trim() === 'Edit task').click();
+  await tick();
+  assert(find('#edit-status').value === 'REV', 'Saved custom status was not selected when reopened.');
+  assert(find('#edit-status').selectedOptions[0].textContent === 'In review', 'Custom status label was lost.');
+  find('[data-close="edit-dialog"]').click();
+  results.push('PASS statuses: complete status options include custom values that save and reopen with labels');
   return results;
 }

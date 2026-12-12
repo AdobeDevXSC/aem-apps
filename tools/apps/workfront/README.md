@@ -108,8 +108,17 @@ Both filters also show projects containing matching tasks.
 Existing context filters retain their behavior and include completed tasks.
 
 Expand a task to **Edit task**, **Mark complete**, or **Post update**. Editing
-sends only changed fields. The status picker supports Not started, In progress,
-and Complete; an existing custom status is preserved unless you change it.
+sends only changed fields. The status picker loads the complete available task
+status list for the task project's Workfront group, including inherited
+system statuses, custom statuses, and configured labels. It uses
+`CSTEM/taskGroupStatuses`, not the incomplete legacy status search.
+Hidden statuses are not offered as new choices; an existing status absent from
+the list remains selected unless you change it. While loading or on failure,
+status changes are disabled, but other fields can still be edited. Failures
+show a **Retry loading statuses** action rather than a fixed fallback list.
+Lists are cached per group until **Refresh**, and status changes are validated
+against the Workfront list before writing. Demo mode includes On hold and a
+sample In review custom status.
 Mark complete sets status to Complete and progress to 100%; tasks requiring an
 approval workflow may need to be completed in Workfront instead.
 Notes remain readable on both tasks and projects; posting is task-only.

@@ -59,7 +59,7 @@ function validatePriority(value) {
   if (!Number.isInteger(value) || !PRIORITIES[value]) throw new Error('Select a valid priority.');
 }
 
-export function taskUpdates(task, values) {
+export function taskUpdates(task, values, statuses = TASK_STATUSES) {
   const updates = {};
   if (values.name !== undefined && values.name.trim() !== task.name) {
     if (!values.name.trim() || values.name.trim().length > 255) throw new Error('Enter a task name of at most 255 characters.');
@@ -69,7 +69,7 @@ export function taskUpdates(task, values) {
     updates.description = values.description;
   }
   if (values.statusCode !== undefined && values.statusCode !== task.statusCode) {
-    if (!TASK_STATUSES[values.statusCode]) throw new Error('Select a supported task status.');
+    if (!Object.hasOwn(statuses, values.statusCode)) throw new Error('Select a supported task status.');
     updates.status = values.statusCode;
   }
   if (values.priority !== undefined && values.priority !== task.priority) {
