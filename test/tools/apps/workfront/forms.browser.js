@@ -223,5 +223,21 @@ export default async function runFormTests() {
   assert(find('#edit-status').selectedOptions[0].textContent === 'In review', 'Custom status label was lost.');
   find('[data-close="edit-dialog"]').click();
   results.push('PASS statuses: complete status options include custom values that save and reopen with labels');
+  const taskName = find('#edit-name').value;
+  const unlink = [...document.querySelectorAll('button')].find((control) => control.textContent.trim() === 'Unlink from this page');
+  assert(unlink && !unlink.disabled, 'Linked task must offer an enabled unlink action.');
+  unlink.click();
+  await tick();
+  assert(![...document.querySelectorAll('article h2 button')].some((control) => control.textContent.includes(taskName)), 'Unlinked task still appears in This page.');
+  find('input[name="context"][value="all"]').click();
+  const unlinkedTask = [...document.querySelectorAll('article h2 button')].find((control) => control.textContent.includes(taskName));
+  assert(unlinkedTask && unlinkedTask.textContent.includes('In review'), 'Unlinking deleted the task or changed its status.');
+  unlinkedTask.click();
+  const relink = [...document.querySelectorAll('button')].find((control) => control.textContent.trim() === 'Link to this page');
+  assert(relink && !relink.disabled, 'Unlinked task cannot be linked again.');
+  relink.click();
+  await tick();
+  assert([...document.querySelectorAll('button')].some((control) => control.textContent.trim() === 'Unlink from this page'), 'Relinked task did not restore the unlink action.');
+  results.push('PASS page unlinking: enabled action, page filter removal, task preservation, and relinking');
   return results;
 }

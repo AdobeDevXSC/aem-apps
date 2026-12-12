@@ -15,7 +15,7 @@
  */
 import { WorkfrontError } from './api.js';
 import {
-  addPageLink, TASK_STATUSES, taskDraft, taskUpdates,
+  addPageLink, removePageLink, TASK_STATUSES, taskDraft, taskUpdates,
 } from './model.js';
 
 export const DEMO_CONTEXT = {
@@ -170,6 +170,13 @@ export function createDemoClient(context = DEMO_CONTEXT) {
       guard(taskId);
       const result = addPageLink(findTask(taskId), page);
       return { item: result.added ? save(result.item) : clone(result.item), added: result.added };
+    },
+    async unlinkPage(taskId, page) {
+      guard(taskId);
+      const result = removePageLink(findTask(taskId), page);
+      return {
+        item: result.removed ? save(result.item) : clone(result.item), removed: result.removed,
+      };
     },
     async updateTask(item, values) {
       guard(item.id);

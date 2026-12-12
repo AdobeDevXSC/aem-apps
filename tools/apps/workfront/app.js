@@ -645,16 +645,14 @@ function itemDetail(item) {
     }
     const linked = isLinkedToPage(item, state.context);
     const busy = state.linking.has(item.id);
-    let linkLabel = 'Link to this page';
-    if (busy) linkLabel = 'Linking task';
-    if (linked) linkLabel = 'Linked to this page';
-    let linkIcon = linked ? 'check' : 'link';
+    let linkLabel = linked ? 'Unlink from this page' : 'Link to this page';
+    if (busy) linkLabel = linked ? 'Unlinking task' : 'Linking task';
+    let linkIcon = linked ? 'unlink' : 'link';
     if (busy) linkIcon = 'loader-circle';
     const link = button(linkLabel, linkIcon, `button nx-action-btn${linked ? ' is-linked' : ''}`);
-    link.disabled = linked || busy || taskBusy(item) || !canEdit(item) || !pageKey(state.context);
-    link.title = 'Link this task to the current page';
+    link.disabled = busy || taskBusy(item) || !canEdit(item) || !pageKey(state.context);
+    link.title = linked ? 'Unlink this task from the current page' : 'Link this task to the current page';
     if (!pageKey(state.context)) link.title = 'A current page is required';
-    if (linked) link.title = 'This page is already linked to this task';
     link.addEventListener('click', () => linkTask(item));
     actions.append(link);
   } else {
@@ -771,17 +769,26 @@ async function reload() {
 }
 
 async function linkTask(task) {
-  if (!canEdit(task) || taskBusy(task) || isLinkedToPage(task, state.context)) return;
+  if (!canEdit(task) || taskBusy(task)) return;
+  const unlinking = isLinkedToPage(task, state.context);
   state.linking.add(task.id);
   render();
   try {
-    const result = await state.client.linkPage(task.id, state.context);
-    const index = state.catalog.tasks.findIndex((entry) => entry.id === task.id);
-    state.catalog.tasks[index] = result.item;
-    notifyWrite(
-      result.added ? 'Task linked to this page.' : 'This task is already linked to this page.',
-      result.added ? 'Task linked to this page' : 'This task is already linked to this page',
-    );
+    const result = unlinking
+      ? await state.client.unlinkPage(task.id, state.context)
+      : await state.client.linkPage(task.id, state.context);
+    replaceTask(result.item);
+    if (unlinking) {
+      notifyWrite(
+        result.removed ? 'Task unlinked from this page.' : 'This task is already unlinked from this page.',
+        result.removed ? 'Task unlinked from this page' : 'This task is already unlinked from this page',
+      );
+    } else {
+      notifyWrite(
+        result.added ? 'Task linked to this page.' : 'This task is already linked to this page.',
+        result.added ? 'Task linked to this page' : 'This task is already linked to this page',
+      );
+    }
   } catch (error) {
     writeError(error, task);
     notify(error.message, true);

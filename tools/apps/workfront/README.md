@@ -43,7 +43,7 @@ connection.
 The status shows **Demo Mode** instead of **Workfront connected**, and write
 confirmations explicitly say **demo only**. No Workfront configuration, token,
 proxy, or API requests are used. Creating, editing, completing, commenting, and
-linking tasks operate only in memory. Refreshing the app resets all demo changes;
+linking and unlinking tasks operate only in memory. Refreshing the app resets all demo changes;
 there is no automatic demo fallback if a real connection fails.
 
 Inside EW, sample items use the current page context and the existing chat
@@ -98,6 +98,14 @@ Choose a context or type a search to narrow them further. Removing the project
 chip restores the previous context when still in the project-only view.
 
 ## Manage tasks
+
+Expand a linked task and choose **Unlink from this page** to clear its Workfront
+URL without deleting the task or changing its other fields. It disappears from
+**This page**; use **All** or title search to find it and link it again.
+The action is disabled while a write is pending or editing is not permitted.
+Unlinking rereads the task and refuses to clear a URL pointing to a different
+page. It verifies the empty URL after saving; failed verification blocks further
+writes to the task until refresh.
 
 Task rows show status, progress, high/urgent priority, and overdue dates.
 Dates are displayed and edited in UTC, including Workfront's non-ISO timestamps.
@@ -182,7 +190,7 @@ detects most concurrent changes but cannot rule them out.
   overwritten. Before saving, the app rereads the task; if someone else changed
   any field being saved since it was loaded, nothing is written and the dialog
   asks you to refresh.
-- **Page linking** rereads the task and refuses to replace a URL that already
+- **Page linking and unlinking** reread the task and refuse to replace or clear a URL that already
   points elsewhere. After writing, it rereads the URL again; if another user's
   overlapping link replaced it, you get an error instead of a success message,
   and further writes to that task are blocked until refresh.

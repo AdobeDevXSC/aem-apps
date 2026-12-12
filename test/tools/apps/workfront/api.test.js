@@ -249,6 +249,82 @@ test('linking never overwrites a URL that points elsewhere', async () => {
   assert.deepEqual(methods, ['GET']);
 });
 
+test('unlinking rereads and verifies the URL, deduplicates clicks, and leaves other fields intact', async () => {
+  let writes = 0;
+  const record = {
+    ...task, URL: page.url, description: 'Keep this brief', status: 'INP',
+  };
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      if (init.method === 'PUT') {
+        writes += 1;
+        assert.deepEqual([...init.body], [['URL', writes === 1 ? '' : page.url]]);
+        record.URL = init.body.get('URL');
+        return response({ ID: task.ID });
+      }
+      return response({ ...record });
+    },
+  });
+  const [first, second] = await Promise.all([
+    client.unlinkPage(task.ID, page), client.unlinkPage(task.ID, page),
+  ]);
+  assert.equal(writes, 1);
+  assert.deepEqual(first, second);
+  assert.equal(first.removed, true);
+  assert.equal(first.item.pageUrl, '');
+  assert.deepEqual(first.item.pageLinks, []);
+  assert.deepEqual(first.item.siteIds, []);
+  assert.equal(first.item.description, record.description);
+  assert.equal(first.item.statusCode, 'INP');
+  assert.equal((await client.unlinkPage(task.ID, page)).removed, false);
+  assert.equal(writes, 1);
+  assert.equal((await client.linkPage(task.ID, page)).added, true);
+});
+
+test('unlinking never clears a URL that was changed to another page', async () => {
+  const methods = [];
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      methods.push(init.method);
+      return response({ ...task, URL: 'https://da.live/canvas#/northstar/website/about' });
+    },
+  });
+  await assert.rejects(client.unlinkPage(task.ID, page), /not the current page/);
+  assert.deepEqual(methods, ['GET']);
+});
+
+test('an unlink that cannot be verified or is overwritten is explicitly uncertain', async () => {
+  await Promise.all(['failure', 'overwritten'].map(async (scenario) => {
+    let written = false;
+    const client = createWorkfrontClient({
+      ...options,
+      fetchImpl: async (url, init) => {
+        if (init.method === 'PUT') {
+          written = true;
+          return response({ ID: task.ID });
+        }
+        if (written && scenario === 'failure') throw new TypeError('Network failure');
+        return response({
+          ...task, URL: written ? 'https://da.live/canvas#/northstar/website/about' : page.url,
+        });
+      },
+    });
+    await assert.rejects(client.unlinkPage(task.ID, page), (error) => error.uncertain
+      && /could not be verified|Someone else changed the link/.test(error.message));
+  }));
+});
+
+test('unlink permission failures surface without reporting success', async () => {
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => (init.method === 'PUT'
+      ? response(null, 403) : response({ ...task, URL: page.url })),
+  });
+  await assert.rejects(client.unlinkPage(task.ID, page), { status: 403 });
+});
+
 test('task creation submits the page URL in a single write', async () => {
   let writes = 0;
   const client = createWorkfrontClient({

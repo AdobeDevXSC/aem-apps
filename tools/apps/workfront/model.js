@@ -330,6 +330,22 @@ export function addPageLink(item, page) {
   };
 }
 
+export function removePageLink(item, page) {
+  if (!pageKey(page)) throw new Error('A current page is required to unlink a task.');
+  if (!isLinkedToPage(item, page)) {
+    if (item.pageUrl) {
+      throw new Error(`"${item.name}" links to ${item.pageUrl}, not the current page. Refresh before unlinking.`);
+    }
+    return { item, removed: false };
+  }
+  return {
+    item: {
+      ...item, pageUrl: '', siteIds: [], pageLinks: [],
+    },
+    removed: true,
+  };
+}
+
 export function taskDraft({
   name, projectId, description = '', dueDate = '', priority = 2, assignMe = false,
 }, page) {
