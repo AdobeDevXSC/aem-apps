@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   addPageLink, dateInputValue, defaultScope, filterCatalog, formatBrief, isLinkedToPage, isOverdue,
-  parsePageUrl, parseWorkfrontDate, removeProjectFilter, searchTitles, searchUsers,
+  parsePageUrl, parseWorkfrontDate, removePageLink, removeProjectFilter, searchTitles, searchUsers,
   taskCapabilities, taskDraft, taskUpdates,
 } from '../../../../tools/apps/workfront/model.js';
 
@@ -280,6 +280,26 @@ test('linking is immutable and does not duplicate a page-to-task association', (
   assert.equal(second.added, false);
   assert.equal(second.item.pageLinks.length, 1);
   assert.equal(task.pageLinks.length, 0);
+});
+
+test('unlinking is immutable, idempotent, and preserves unrelated task fields', () => {
+  const task = addPageLink(catalog.tasks[2], page).item;
+  const result = removePageLink(task, { ...page, path: 'products/trail.html' });
+  assert.equal(result.removed, true);
+  assert.deepEqual(result.item, {
+    ...task, pageUrl: '', siteIds: [], pageLinks: [],
+  });
+  assert.ok(isLinkedToPage(task, page), 'Unlinking must not mutate the original task.');
+  assert.equal(isLinkedToPage(result.item, page), false);
+  assert.equal(removePageLink(result.item, page).removed, false);
+  assert.equal(addPageLink(result.item, page).added, true);
+});
+
+test('unlinking requires current page context and refuses another page or site', () => {
+  const task = addPageLink(catalog.tasks[2], page).item;
+  assert.throws(() => removePageLink(task, {}), /current page/);
+  assert.throws(() => removePageLink(task, { ...page, siteId: 'northstar/other' }), /not the current page/);
+  assert.throws(() => removePageLink(task, { ...page, path: '/other' }), /not the current page/);
 });
 
 test('identical paths on different sites are not the same page', () => {

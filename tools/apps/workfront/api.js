@@ -16,8 +16,8 @@
 /* global globalThis */
 import loadConfig from './config.js';
 import {
-  addPageLink, conflictingFields, isLinkedToPage, pageKey, parsePageUrl, taskCapabilities,
-  TASK_STATUSES, taskDraft, taskUpdates,
+  addPageLink, conflictingFields, isLinkedToPage, pageKey, parsePageUrl, removePageLink,
+  taskCapabilities, TASK_STATUSES, taskDraft, taskUpdates,
 } from './model.js';
 
 const API_VERSION = 'v21.0';
@@ -254,16 +254,17 @@ export function createWorkfrontClient({
   }
 
   // Workfront has no conditional writes, so these checks narrow, but cannot close, the race window.
-  async function verifyLink(taskId, page) {
+  async function verifyLink(taskId, page, linked = true) {
     let verified;
     try {
       verified = await readTask(taskId);
     } catch {
-      throw new WorkfrontError('The page link was saved but could not be verified. Refresh and check Workfront before making further changes.', { uncertain: true });
+      throw new WorkfrontError(`The page link was ${linked ? 'saved' : 'removed'} but could not be verified. Refresh and check Workfront before making further changes.`, { uncertain: true });
     }
-    if (!isLinkedToPage(verified, page)) {
+    if (linked ? !isLinkedToPage(verified, page) : Boolean(verified.pageUrl)) {
       throw new WorkfrontError(`Someone else changed the link of "${verified.name}" at the same time${verified.pageUrl ? ` to ${verified.pageUrl}` : ''}. Refresh and check Workfront.`, { uncertain: true });
     }
+    return verified;
   }
 
   async function writeTask(taskId, updates) {
@@ -320,6 +321,19 @@ export function createWorkfrontClient({
         await request(`task/${encodeURIComponent(taskId)}`, { URL: result.item.pageUrl }, 'PUT');
         await verifyLink(taskId, page);
         return result;
+      })().finally(() => pendingLinks.delete(key));
+      pendingLinks.set(key, operation);
+      return operation;
+    },
+    unlinkPage(taskId, page) {
+      const key = `unlink:${taskId}:${pageKey(page)}`;
+      if (pendingLinks.has(key)) return pendingLinks.get(key);
+      const operation = (async () => {
+        const latest = await readTask(taskId);
+        const result = removePageLink(latest, page);
+        if (!result.removed) return result;
+        await request(`task/${encodeURIComponent(taskId)}`, { URL: '' }, 'PUT');
+        return { item: await verifyLink(taskId, page, false), removed: true };
       })().finally(() => pendingLinks.delete(key));
       pendingLinks.set(key, operation);
       return operation;

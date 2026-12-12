@@ -45,8 +45,25 @@ test('explicit demo activation bypasses configuration, credentials and all API r
   await client.completeTask(task.id);
   await client.addNote(task.id, 'Demo update');
   await client.linkPage(catalog.tasks[1].id, page);
+  await client.unlinkPage(catalog.tasks[1].id, page);
   await client.createTask({ name: 'New demo task', projectId: catalog.projects[0].id }, page);
   assert.equal(globalThis.fetch.mock.callCount(), 0);
+});
+
+test('demo unlinking persists, permits relinking, and respects edit permissions', async () => {
+  const client = createDemoClient(page);
+  const catalog = await client.load();
+  const task = catalog.tasks[0];
+  const unlinked = await client.unlinkPage(task.id, page);
+  assert.equal(unlinked.removed, true);
+  assert.equal(isLinkedToPage(unlinked.item, page), false);
+  assert.equal((await client.load()).tasks[0].pageUrl, '');
+  assert.deepEqual(unlinked.item.notes, task.notes);
+  assert.equal(unlinked.item.statusCode, task.statusCode);
+  assert.equal((await client.unlinkPage(task.id, page)).removed, false);
+  assert.equal((await client.linkPage(task.id, page)).added, true);
+  await assert.rejects(client.unlinkPage(task.id, { ...page, path: '/other' }), /not the current page/);
+  await assert.rejects(client.unlinkPage('demo-legal', page), { status: 403 });
 });
 
 test('demo parameter presence enables standalone demo regardless of its value', async () => {
