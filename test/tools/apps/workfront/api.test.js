@@ -418,7 +418,7 @@ test('mention directory paginates all users and groups and includes home and oth
   assert.equal(targets.filter((target) => target.type === 'group').length, 101);
   assert.equal(targets.find((target) => target.id === 'group-100').memberIds.length, 101);
   assert.ok(calls.every((url) => url.searchParams.get('$$LIMIT') === '100'));
-  assert.ok(calls.some((url) => url.searchParams.get('fields') === 'ID,name,homeGroupID,userGroups:groupID'));
+  assert.ok(calls.some((url) => url.searchParams.get('fields') === 'ID,name,isActive,homeGroupID,userGroups:groupID'));
   await client.loadMentionTargets();
   assert.equal(calls.length, 4);
 });
@@ -555,6 +555,108 @@ test('failed writes are marked uncertain and are not automatically retried', asy
 test('an incomplete success response does not invite a duplicate task creation', async () => {
   const client = createWorkfrontClient({ ...options, fetchImpl: async () => response({ ID: 'new-task' }) });
   await assert.rejects(client.createTask({ name: 'New copy', projectId: 'project-1' }, page), (error) => error.uncertain && /may have been created/.test(error.message));
+});
+
+test('assignment directory offers only active users and groups with accessible active members', async () => {
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url) => response(url.includes('/user/search') ? [
+      {
+        ID: 'alex', name: 'Alex', isActive: true, homeGroupID: 'marketing',
+      },
+      {
+        ID: 'inactive', name: 'Inactive', isActive: false, homeGroupID: 'marketing',
+      },
+      {
+        ID: 'sam', name: 'Sam', isActive: true, userGroups: [{ groupID: 'marketing' }],
+      },
+    ] : [
+      { ID: 'marketing', name: 'Marketing' }, { ID: 'empty', name: 'Empty' },
+    ]),
+  });
+  const targets = await client.loadAssignmentTargets();
+  assert.deepEqual(targets.filter((target) => target.type === 'user').map((target) => target.id), ['alex', 'sam']);
+  assert.deepEqual(targets.filter((target) => target.type === 'group'), [
+    {
+      id: 'marketing', name: 'Marketing', type: 'group', memberIds: ['alex', 'sam'],
+    },
+  ]);
+});
+
+test('assignment edits replace users and preserve role-only allocation in a single sparse write', async () => {
+  const writes = [];
+  const role = {
+    ID: 'role-assignment', roleID: 'reviewer', assignmentPercent: 50, work: 4, workUnit: 'H',
+  };
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      if (init.method === 'GET') {
+        return response({
+          ...task, assignedToID: 'old', assignments: [{ assignedToID: 'old' }, role],
+        });
+      }
+      const updates = JSON.parse(init.body.get('updates'));
+      writes.push(updates);
+      return response({ ...task, ...updates });
+    },
+  });
+  const saved = await client.updateTask({ id: task.ID, name: task.name, assigneeIds: ['old'] }, {
+    name: 'Renamed', assigneeIds: ['alex', 'sam', 'alex'],
+  });
+  assert.deepEqual(writes, [{
+    name: 'Renamed',
+    assignedToID: 'alex',
+    assignments: [{ assignedToID: 'alex' }, { assignedToID: 'sam' }, role],
+  }]);
+  assert.deepEqual(saved.assigneeIds, ['alex', 'sam']);
+  assert.deepEqual(saved.roleIds, ['reviewer']);
+});
+
+test('clearing users preserves role-only assignments and existing user allocations survive reselection', async () => {
+  const role = { ID: 'role-assignment', roleID: 'reviewer', assignmentPercent: 50 };
+  const existing = {
+    ID: 'user-assignment', assignedToID: 'alex', roleID: 'designer', assignmentPercent: 25,
+  };
+  const writes = [];
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      if (init.method === 'GET') {
+        return response({
+          ...task, assignedToID: 'alex', assignments: [existing, { assignedToID: 'old' }, role],
+        });
+      }
+      const updates = JSON.parse(init.body.get('updates'));
+      writes.push(updates);
+      return response({ ...task, ...updates });
+    },
+  });
+  const original = { id: task.ID, name: task.name, assigneeIds: ['alex', 'old'] };
+  await client.updateTask(original, { assigneeIds: ['alex'] });
+  await client.updateTask(original, { assigneeIds: [] });
+  assert.deepEqual(writes[0].assignments, [existing, role]);
+  assert.deepEqual(writes[1], { assignedToID: '', assignments: [role] });
+});
+
+test('assignment conflicts prevent writes and incomplete assignment responses are uncertain', async () => {
+  let writes = 0;
+  const client = createWorkfrontClient({
+    ...options,
+    fetchImpl: async (url, init) => {
+      if (init.method === 'GET') return response({ ...task, assignedToID: 'other' });
+      writes += 1;
+      return response(task);
+    },
+  });
+  await assert.rejects(client.updateTask({
+    id: task.ID, name: task.name, assigneeIds: ['old'],
+  }, { assigneeIds: ['alex'] }), /changed the user assignments/);
+  assert.equal(writes, 0);
+  await assert.rejects(client.updateTask({
+    id: task.ID, name: task.name, assigneeIds: ['other'],
+  }, { assigneeIds: ['alex'] }), (error) => error.uncertain && /could not be confirmed/.test(error.message));
+  assert.equal(writes, 1);
 });
 
 test('catalog paginates instead of silently truncating All', async () => {

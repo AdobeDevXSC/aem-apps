@@ -133,6 +133,17 @@ test('demo mentions include users and groups and persist deduplicated recipients
   assert.deepEqual((await client.load()).tasks[0].notes[0], note);
   await assert.rejects(client.addNote(catalog.tasks[0].id, '@Missing', [{ id: 'missing', type: 'user' }]), /available demo user/);
 });
+test('demo user and group assignment edits persist and can be cleared', async () => {
+  const client = createDemoClient(page);
+  const task = (await client.load()).tasks[0];
+  const group = (await client.loadAssignmentTargets()).find((target) => target.type === 'group');
+  const assigned = await client.updateTask(task, { assigneeIds: group.memberIds });
+  assert.deepEqual(assigned.assigneeIds, group.memberIds);
+  const cleared = await client.updateTask(assigned, { assigneeIds: [] });
+  assert.deepEqual(cleared.assigneeIds, []);
+  assert.deepEqual((await client.load()).tasks[0].assigneeIds, []);
+});
+
 test('the shared view-only demo task rejects edits and completion but remains readable', async () => {
   const client = createDemoClient(page);
   const catalog = await client.load();

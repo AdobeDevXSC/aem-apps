@@ -1085,6 +1085,51 @@
     padding-right: 12px;
   }
 
+  .assignment-search {
+    position: relative;
+  }
+
+  .assignment-options {
+    position: absolute;
+    z-index: 2;
+    top: calc(100% + 4px);
+    left: 0;
+    width: 100%;
+    max-height: 180px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--s2-corner-radius-300);
+    background: var(--s2-gray-25);
+    box-shadow: 0 4px 12px #0000001a;
+  }
+
+  .assignment-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px;
+    border-radius: var(--s2-corner-radius-200);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  .assignment-option:hover,
+  .assignment-option[aria-selected="true"] {
+    background: var(--s2-gray-100);
+  }
+
+  .assignment-type,
+  .assignment-help {
+    color: var(--muted);
+    font-size: var(--s2-component-xs-regular-font-size);
+  }
+
+  .assignment-help:empty {
+    display: none;
+  }
+
   .field textarea {
     min-height: 88px;
     padding: 8px 12px;

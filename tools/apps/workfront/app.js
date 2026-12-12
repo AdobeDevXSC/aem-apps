@@ -17,6 +17,7 @@
 import { connectWorkfront } from './api.js';
 import { connectToHost, putBriefInChat } from './host.js';
 import { attachMentionPicker } from './mentions.js';
+import assignmentPicker from './assignment-picker.js';
 import {
   dateInputValue, defaultScope, filterCatalog, formatBrief, isLinkedToPage, isOverdue, pageKey,
   parseWorkfrontDate, PRIORITIES, removeProjectFilter, searchTitles, searchUsers,
@@ -49,6 +50,7 @@ const state = {
   uncertain: new Set(),
   noteDrafts: new Map(),
   editing: null,
+  editAssigneeIds: undefined,
   titleTarget: null,
   previousTitleScope: 'page',
   projectFilter: '',
@@ -76,6 +78,13 @@ const sharedToast = import('https://main--da-nx--adobe.aem.live/nx2/blocks/share
     return null;
   });
 let loadVersion = 0;
+const editAssignmentPicker = assignmentPicker({
+  input: find('#edit-assignee'),
+  list: find('#edit-assignee-options'),
+  status: find('#edit-assignee-status'),
+  loadTargets: () => state.client.loadAssignmentTargets(),
+  select: (ids) => { state.editAssigneeIds = ids; },
+});
 
 function node(tag, className = '', text = '') {
   const element = document.createElement(tag);
@@ -924,6 +933,10 @@ function openEdit(task) {
   state.editing = task.id;
   resetFieldErrors(find('#edit-form'));
   find('#edit-name').value = task.name;
+  state.editAssigneeIds = undefined;
+  const assignees = (task.assigneeIds || [])
+    .map((id) => state.catalog.users.find((user) => user.id === id)?.name || id);
+  editAssignmentPicker.reset(assignees.join(', ') || 'Unassigned');
   find('#edit-description').value = task.description;
   find('#edit-status').replaceChildren(...Object.entries(TASK_STATUSES)
     .map(([value, label]) => new Option(label, value)));
@@ -954,6 +967,7 @@ async function saveTask(event) {
     priority: Number(find('#edit-priority').value),
     percentComplete: Number(find('#edit-progress').value),
     dueDate: find('#edit-due').value,
+    ...(state.editAssigneeIds !== undefined ? { assigneeIds: state.editAssigneeIds } : {}),
   };
   try {
     if (!Object.keys(taskUpdates(task, values)).length) {
@@ -966,6 +980,7 @@ async function saveTask(event) {
     return;
   }
   state.writing.add(task.id);
+  editAssignmentPicker.close();
   findAll('#edit-form input, #edit-form select, #edit-form textarea, #edit-form button').forEach((control) => { control.disabled = true; });
   find('#edit-error').hidden = true;
   render();
@@ -1090,6 +1105,9 @@ find('#task-project').addEventListener('change', () => {
   updateCreatePermissions();
 });
 find('#edit-form').addEventListener('submit', saveTask);
+find('#edit-dialog').addEventListener('close', () => {
+  if (!find('#edit-dialog').open) editAssignmentPicker.close();
+});
 find('#edit-dialog').addEventListener('cancel', (event) => {
   if (state.writing.has(state.editing)) event.preventDefault();
 });

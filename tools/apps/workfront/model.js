@@ -87,6 +87,16 @@ export function taskUpdates(task, values) {
     validateDate(values.dueDate);
     updates.plannedCompletionDate = values.dueDate;
   }
+  if (values.assigneeIds !== undefined) {
+    if (!Array.isArray(values.assigneeIds)
+      || values.assigneeIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new Error('Select valid users or a group to assign.');
+    }
+    const ids = [...new Set(values.assigneeIds)];
+    if (JSON.stringify([...ids].sort()) !== JSON.stringify([...(task.assigneeIds || [])].sort())) {
+      updates.assigneeIds = ids;
+    }
+  }
   return updates;
 }
 
@@ -97,12 +107,17 @@ const UPDATE_FIELDS = {
   priority: ['priority', 'priority'],
   percentComplete: ['percentComplete', 'progress'],
   plannedCompletionDate: ['dueDate', 'due date'],
+  assigneeIds: ['assigneeIds', 'user assignments'],
 };
 
 /** Lists the fields about to be written that someone else changed since the task was loaded. */
 export function conflictingFields(loaded, latest, updates) {
   return Object.keys(updates).filter((key) => {
     const [field] = UPDATE_FIELDS[key];
+    if (field === 'assigneeIds') {
+      return JSON.stringify([...(loaded.assigneeIds || [])].sort())
+        !== JSON.stringify([...(latest.assigneeIds || [])].sort());
+    }
     if (field === 'dueDate') return dateInputValue(loaded.dueDate) !== dateInputValue(latest.dueDate);
     return loaded[field] !== latest[field];
   }).map((key) => UPDATE_FIELDS[key][1]);

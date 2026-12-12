@@ -150,6 +150,9 @@ export function createDemoClient(context = DEMO_CONTEXT) {
     async loadMentionTargets() {
       return clone(mentionTargets);
     },
+    async loadAssignmentTargets() {
+      return clone(mentionTargets);
+    },
     async load() {
       return clone({
         userId: me.id,
